@@ -183,17 +183,36 @@ pub fn export_document_glb(
 }
 
 /// Refuse to write a valid-but-empty glTF scene (a ~388-byte GLB with `triangle_count == 0`).
-/// 2D-only drawings have no 3D geometry to export; callers surface `ok: false` plus this reason
-/// rather than silently producing an empty artifact.
+/// Distinguish a genuinely 2D-only drawing from one where 3D candidates were skipped during
+/// scene compilation, so callers never receive a misleading "(2D entities only)" reason.
 fn empty_glb_error(exported: &acadrust::io::export::gltf::GlbExport) -> Option<String> {
-    if exported.report.triangle_count == 0 || exported.glb.is_empty() {
-        Some(
-            "EmptyGlbExport: drawing contains no exportable 3D/filled geometry (2D entities only); no GLB was written"
-                .to_string(),
+    empty_glb_error_message(
+        exported.report.triangle_count,
+        exported.glb.is_empty(),
+        exported.report.skipped.len(),
+    )
+}
+
+fn empty_glb_error_message(
+    triangle_count: usize,
+    glb_empty: bool,
+    skipped_count: usize,
+) -> Option<String> {
+    if triangle_count > 0 && !glb_empty {
+        return None;
+    }
+    Some(if skipped_count > 0 {
+        let skipped = if skipped_count == 1 {
+            "1 entity/candidate was skipped".to_string()
+        } else {
+            format!("{skipped_count} entities/candidates were skipped")
+        };
+        format!(
+            "EmptyGlbExport: drawing produced no exported 3D geometry; {skipped} during export; no GLB was written"
         )
     } else {
-        None
-    }
+        "EmptyGlbExport: drawing contains no exportable 3D/filled geometry (2D entities only); no GLB was written".to_string()
+    })
 }
 
 /// Load a CAD file (via cache) and export its 3D geometry to a binary `.glb` file.
@@ -372,5 +391,38 @@ mod tests {
             empty_glb_error(&exported_3d).is_none(),
             "3D box must export without empty-GLB error"
         );
+    }
+
+    #[test]
+    fn test_empty_glb_error_distinguishes_skipped_entities() {
+        let plain = empty_glb_error_message(0, true, 0).expect("2D-only must fail");
+        assert!(plain.contains("2D entities only"), "{plain}");
+        assert!(!plain.contains("were skipped"), "{plain}");
+
+        let skipped = empty_glb_error_message(0, true, 3).expect("zero-tri with skipped must fail");
+        assert!(skipped.starts_with("EmptyGlbExport:"), "{skipped}");
+        assert!(skipped.contains("3 entities/candidates were skipped"), "{skipped}");
+        assert!(!skipped.contains("2D entities only"), "{skipped}");
+
+        assert!(empty_glb_error_message(12, false, 0).is_none());
+        assert!(empty_glb_error_message(12, false, 3).is_none());
+
+        // A real 3D solid on an off layer is skipped by the scene compiler:
+        // zero triangles with skipped_count > 0 must not be labelled "2D entities only".
+        use acadrust::Entity;
+        let mut doc = CadDocument::new();
+        let mut off_layer = acadrust::tables::Layer::new("OFF3D");
+        off_layer.flags.off = true;
+        doc.layers.add_or_replace(off_layer);
+        let sat = build_box([0.0, 0.0, 0.0], 10.0, 20.0, 30.0);
+        let mut solid = Solid3D::from_sat(&sat.to_sat_string());
+        solid.common_mut().layer = "OFF3D".into();
+        doc.add_entity(EntityType::Solid3D(solid)).unwrap();
+        let exported = export_document_glb(&doc, Some(0.05), None);
+        assert_eq!(exported.report.triangle_count, 0);
+        assert!(exported.report.skipped.len() > 0, "off-layer solid must be skipped");
+        let reason = empty_glb_error(&exported).expect("skipped-only GLB must be rejected");
+        assert!(reason.contains("1 entity/candidate was skipped"), "{reason}");
+        assert!(!reason.contains("2D entities only"), "{reason}");
     }
 }

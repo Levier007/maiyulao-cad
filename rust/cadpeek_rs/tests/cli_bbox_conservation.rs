@@ -459,11 +459,17 @@ fn glb_export_of_2d_only_drawing_is_explicit() {
     );
     assert!(!out.exists(), "empty GLB must not be written in text mode");
 
-    let json = run_json(&["render", path_str(&src), "-o", &out_s, "--json"]);
-    assert_eq!(json["ok"], false, "2D-only GLB export must report ok=false: {json}");
-    assert_eq!(json["triangle_count"], 0);
+    let json_out = run(&["render", path_str(&src), "-o", &out_s, "--json"]);
     assert!(
-        json["error"]
+        !json_out.status.success(),
+        "2D-only GLB export must exit non-zero in --json mode"
+    );
+    let json: Value = serde_json::from_slice(&json_out.stdout)
+        .unwrap_or_else(|e| panic!("stdout of --json GLB export is not JSON: {e}"));
+    assert_eq!(json["ok"], false, "2D-only GLB export must report ok=false: {json}");
+    assert_eq!(json["error_code"], "INVALID_ARGS", "expected canonical error_code: {json}");
+    assert!(
+        json["message"]
             .as_str()
             .is_some_and(|e| e.contains("EmptyGlbExport")),
         "expected explicit error in JSON: {json}"
