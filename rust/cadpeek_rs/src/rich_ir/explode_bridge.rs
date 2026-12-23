@@ -161,6 +161,8 @@ pub struct GlbExportOutcome {
     pub skipped_count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bbox_mm: Option<([f64; 3], [f64; 3])>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// Export all 3D solids, meshes, and compiled geometry in `doc` to a binary glTF 2.0 (`.glb`)
@@ -180,6 +182,20 @@ pub fn export_document_glb(
     acadrust::io::export::gltf::export_document(doc, &opts)
 }
 
+/// Refuse to write a valid-but-empty glTF scene (a ~388-byte GLB with `triangle_count == 0`).
+/// 2D-only drawings have no 3D geometry to export; callers surface `ok: false` plus this reason
+/// rather than silently producing an empty artifact.
+fn empty_glb_error(exported: &acadrust::io::export::gltf::GlbExport) -> Option<String> {
+    if exported.report.triangle_count == 0 || exported.glb.is_empty() {
+        Some(
+            "EmptyGlbExport: drawing contains no exportable 3D/filled geometry (2D entities only); no GLB was written"
+                .to_string(),
+        )
+    } else {
+        None
+    }
+}
+
 /// Load a CAD file (via cache) and export its 3D geometry to a binary `.glb` file.
 pub fn export_document_glb_file(
     path_str: &str,
@@ -189,21 +205,29 @@ pub fn export_document_glb_file(
 ) -> Result<GlbExportOutcome, String> {
     let cached = crate::load_cad_doc_cached(path_str)?;
     let exported = export_document_glb(&cached.doc, chord_tolerance, close_gaps);
-    if exported.glb.is_empty() {
-        return Err("EmptyGlbExport: drawing contains no exportable 3D/filled geometry".to_string());
-    }
-    let out_p = std::path::Path::new(out_path_str);
-    if let Some(parent) = out_p.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("Failed creating GLB output directory: {e}"))?;
+    let error = empty_glb_error(&exported);
+    if error.is_none() {
+        let out_p = std::path::Path::new(out_path_str);
+        if let Some(parent) = out_p.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("Failed creating GLB output directory: {e}"))?;
+            }
         }
+        std::fs::write(out_p, &exported.glb).map_err(|e| format!("Failed writing GLB: {e}"))?;
     }
-    std::fs::write(out_p, &exported.glb).map_err(|e| format!("Failed writing GLB: {e}"))?;
-    let size_kb = (exported.glb.len() as f64 / 1024.0 * 100.0).round() / 100.0;
+    let size_kb = if error.is_none() {
+        (exported.glb.len() as f64 / 1024.0 * 100.0).round() / 100.0
+    } else {
+        0.0
+    };
     Ok(GlbExportOutcome {
-        ok: true,
-        out_path: out_path_str.to_string(),
+        ok: error.is_none(),
+        out_path: if error.is_none() {
+            out_path_str.to_string()
+        } else {
+            String::new()
+        },
         size_kb,
         source_unit: exported.report.source_unit,
         insunits: exported.report.insunits,
@@ -213,6 +237,7 @@ pub fn export_document_glb_file(
         degenerate_triangles: exported.report.degenerate_triangles,
         skipped_count: exported.report.skipped.len(),
         bbox_mm: exported.report.bbox_mm,
+        error,
     })
 }
 
@@ -319,5 +344,33 @@ mod tests {
             "box must have >= 12 triangles"
         );
         assert_eq!(exported.report.chord_tolerance, Some(0.05));
+    }
+
+    #[test]
+    fn test_empty_glb_error_rejects_2d_only_and_accepts_3d() {
+        let mut two_d = CadDocument::new();
+        two_d
+            .add_entity(EntityType::Line(acadrust::entities::Line::from_coords(
+                0.0, 0.0, 0.0, 100.0, 50.0, 0.0,
+            )))
+            .unwrap();
+        let exported_2d = export_document_glb(&two_d, Some(0.05), None);
+        assert_eq!(exported_2d.report.triangle_count, 0);
+        let reason = empty_glb_error(&exported_2d).expect("2D-only GLB must be rejected");
+        assert!(
+            reason.starts_with("EmptyGlbExport:"),
+            "expected typed reason prefix: {reason}"
+        );
+
+        let mut three_d = CadDocument::new();
+        let sat = build_box([0.0, 0.0, 0.0], 10.0, 20.0, 30.0);
+        three_d
+            .add_entity(EntityType::Solid3D(Solid3D::from_sat(&sat.to_sat_string())))
+            .unwrap();
+        let exported_3d = export_document_glb(&three_d, Some(0.05), None);
+        assert!(
+            empty_glb_error(&exported_3d).is_none(),
+            "3D box must export without empty-GLB error"
+        );
     }
 }

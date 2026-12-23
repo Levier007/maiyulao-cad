@@ -437,3 +437,36 @@ fn face3d_bbox_ignores_invisible_edge_flags() {
         }
     }
 }
+
+/// #243 P0-3: 2D-only drawings must not silently write an empty (~388 B, 0-tri) GLB.
+#[test]
+fn glb_export_of_2d_only_drawing_is_explicit() {
+    let tmp = hermetic_tempdir();
+    let src = write_dxf(
+        tmp.path(),
+        "plan2d.dxf",
+        "0\nLINE\n8\n0\n10\n0\n20\n0\n30\n0\n11\n1000\n21\n800\n31\n0\n",
+    );
+    let out = tmp.path().join("plan2d.glb");
+    let out_s = path_str(&out);
+
+    let text = run(&["render", path_str(&src), "-o", &out_s]);
+    assert!(!text.status.success(), "2D-only GLB export must fail in text mode");
+    assert!(
+        String::from_utf8_lossy(&text.stderr).contains("EmptyGlbExport"),
+        "expected EmptyGlbExport message: {}",
+        String::from_utf8_lossy(&text.stderr)
+    );
+    assert!(!out.exists(), "empty GLB must not be written in text mode");
+
+    let json = run_json(&["render", path_str(&src), "-o", &out_s, "--json"]);
+    assert_eq!(json["ok"], false, "2D-only GLB export must report ok=false: {json}");
+    assert_eq!(json["triangle_count"], 0);
+    assert!(
+        json["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("EmptyGlbExport")),
+        "expected explicit error in JSON: {json}"
+    );
+    assert!(!out.exists(), "empty GLB must not be written in --json mode");
+}
