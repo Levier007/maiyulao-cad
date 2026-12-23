@@ -4,6 +4,8 @@ All notable changes to **卖鱼佬看图王 (Maiyulao CAD, `maiyulao-cad`)** are
 
 ## [Unreleased]
 
+- **Centralized Environment Configuration (#283)**: `cad-kernel`, `cad-shx` and `cad-sidecar` no longer read environment variables; the CLI, MCP and Python entry points inject `RuntimeConfig` values. Added `MAIYULAO_SHX_DIR` and `MAIYULAO_OCR_SIDECAR` as primary names; `CADPEEK_SHX_DIR`, `CADPEEK_OCR_SIDECAR` and all ablation variables keep working.
+
 ## [12.1.0] - 2026-12-23
 
 **商业 CAD 渲染与几何对齐根治、原生 `DrawingSession` / 大字体委托 / `exportSpec` 流式导出、`cad-vm` 堆核算与快速 `fill` 加固、内存与写回零重叠、解码/图签/R12 预检修复与 `doctor` 字体诊断 · Commercial CAD Rendering & Geometry Parity, Native `DrawingSession` / BigFont Delegation / Streaming `exportSpec`, `cad-vm` Heap Accounting & Fast `fill`, Memory/Writeback Overlap Removal, Decode/Title-Block/R12 Preflight Fixes & `doctor` Font Diagnostics**
